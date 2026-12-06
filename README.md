@@ -20,7 +20,7 @@ Put your API keys in `.env` (see `.env.example`) and restart. Locally it uses a 
 3. **Environment variables:**
    - `SECRET_KEY` (required): `openssl rand -base64 48`. Never change it once users exist.
    - `CRON_SECRET` (required for scheduled jobs): `openssl rand -hex 24`
-   - `ANTHROPIC_API_KEY`: resume import, smart tailoring, email drafts
+   - AI (pick any one; several = automatic failover): `GEMINI_API_KEY` (free, aistudio.google.com), `GROQ_API_KEY` (free, console.groq.com), or `ANTHROPIC_API_KEY` (paid)
    - optional: `RAPIDAPI_KEY` (LinkedIn/Naukri listings via JSearch), `ALLOW_SIGNUP=0` to close sign-ups
 4. Redeploy. Open `/healthz` and look for `{"ok":true}`.
 5. **Cold-mail sender:** Vercel Hobby crons run once a day at most, so point a free external cron (e.g. cron-job.org) at

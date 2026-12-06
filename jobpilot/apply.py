@@ -66,7 +66,8 @@ def run(user_id: int, job_id: int):
     resume = str(Path(tempfile.mkdtemp()) / f["name"])
     Path(resume).write_bytes(f["data"])
     url = j["url"].rstrip("/") + APPLY_SUFFIX.get(a, "") if a in APPLY_SUFFIX and not j["url"].rstrip("/").endswith(APPLY_SUFFIX[a]) else j["url"]
-    p = yaml.safe_load(u["profile_yaml"])
+    from .profiles import clean
+    p = yaml.safe_load(clean(u["profile_yaml"]))
     rules = answers(p)
 
     with sync_playwright() as pw:

@@ -8,31 +8,54 @@ import re
 
 import yaml
 
-from . import scorer
-from .config import ANTHROPIC_API_KEY, CLAUDE_MODEL, TARGET_SCORE
-
-_client = None
+from . import llm, scorer
+from .config import TARGET_SCORE
 
 
 def _claude():
-    global _client
-    if not ANTHROPIC_API_KEY:
+    """True when any AI provider (Gemini, Groq or Claude) is configured. Name kept for older call sites."""
+    return llm.available()
+
+
+def ask_text(prompt: str, max_tokens=4000) -> str | None:
+    try:
+        out = llm.text(prompt, max_tokens)
+        AI_ERROR["msg"] = ""
+        return out
+    except Exception as e:
+        note_ai_error(e)
         return None
-    if _client is None:
-        import anthropic
-        _client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
-    return _client
 
 
 def _ask_json(prompt: str, max_tokens=4000) -> dict | list | None:
-    c = _claude()
-    if not c:
+    if not llm.available():
         return None
-    msg = c.messages.create(model=CLAUDE_MODEL, max_tokens=max_tokens,
-                            messages=[{"role": "user", "content": prompt}])
-    txt = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-    m = re.search(r"\{.*\}|\[.*\]", txt, re.S)
-    return json.loads(m.group(0)) if m else None
+    try:
+        txt = llm.text(prompt + "\n\nReply with valid JSON only, no markdown fences.", max_tokens)
+        AI_ERROR["msg"] = ""
+        m = re.search(r"\{.*\}|\[.*\]", txt, re.S)
+        return json.loads(m.group(0)) if m else None
+    except Exception as e:
+        # bad/expired key, rate limit, outage: fall back to the rule-based path instead of failing the request
+        note_ai_error(e)
+        return None
+
+
+AI_ERROR = {"msg": ""}
+
+
+def note_ai_error(e: Exception):
+    s = str(e)
+    low = s.lower()
+    if "credit balance" in low or "billing" in low or "quota" in low:
+        AI_ERROR["msg"] = "AI quota/credits used up. Using basic mode. Add a free GEMINI_API_KEY in Vercel to switch providers."
+    elif "401" in s or "403" in s or "invalid api key" in low or "authentication" in low:
+        AI_ERROR["msg"] = "AI key is invalid. Using basic mode. Check the API key in Vercel and redeploy."
+    elif "429" in s:
+        AI_ERROR["msg"] = "AI rate limit hit. Using basic mode for a minute."
+    else:
+        AI_ERROR["msg"] = f"AI unavailable ({type(e).__name__}). Using basic mode."
+    print("AI error:", s[:300])
 
 
 # ---------- fabrication guard ----------
@@ -119,7 +142,7 @@ def llm_rewrite(p, jd, title, base, must_use, feedback=""):
     data = _ask_json(PROMPT.format(must_use=", ".join(must_use) or "(none)", title=title, jd=jd[:12000],
                                    profile=yaml.safe_dump(p, sort_keys=False, allow_unicode=True), feedback=feedback))
     if not isinstance(data, dict):
-        return base, ["LLM returned nothing usable; kept baseline"]
+        return base, None   # AI unavailable or unusable reply: keep the rule-based version
     allowed = scorer.profile_terms(p)
     ptxt = scorer.profile_text(p)
     src_text = {b["id"]: b["text"] for e in p["experience"] for b in e["bullets"]}
@@ -213,6 +236,9 @@ def tailor(p: dict, jd: str, title: str = "", rounds: int = 3) -> dict:
         feedback = ""
         for i in range(rounds):
             cand, rejected = llm_rewrite(p, jd, title, res, must_use, feedback)
+            if rejected is None:
+                log.append("AI unavailable, kept rule-based version")
+                break
             rejected_all += rejected
             csc = scorer.score(resume_text(cand), jd, title, extra)
             log.append(f"round {i + 1}: {csc['score']}" + (f" ({len(rejected)} unsafe edits reverted)" if rejected else ""))

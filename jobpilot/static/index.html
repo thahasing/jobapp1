@@ -359,6 +359,7 @@ function renderMe() {
   const n = ME.name || ME.email; $('#meName').textContent = ME.name || 'Your account'; $('#meEmail').textContent = ME.email; $('#avatar').textContent = (n || '?')[0].toUpperCase();
   const d = (ok, l) => `<span><span class="dot ${ok ? 'ok' : ''}"></span>${l}</span>`;
   $('#svc').innerHTML = d(ME.server.claude, 'AI tailoring') + d(ME.server.aggregator, 'LinkedIn/Naukri search') + d(ME.gmail, 'Gmail connected') + `<span>Mail: ${esc(ME.campaign)} · ${ME.sent_today}/${ME.cap_today} sent today</span>`;
+  if (ME.server.ai_error) { $('#pwarn').classList.remove('hide'); $('#pwarn').innerHTML = '<b>AI is off:</b> ' + esc(ME.server.ai_error); return; }
   $('#pwarn').classList.toggle('hide', !ME.has_profile || !ME.profile_warnings.length);
   $('#pwarn').innerHTML = '<b>Finish your profile:</b> ' + ME.profile_warnings.map(esc).join(' · ') + ' <a href="#" onclick="go(\'profile\');return false">Open profile →</a>';
 }

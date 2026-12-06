@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import ats, auth, config, db, discovery, extras, mailer, pipeline, profiles
+from . import tailor as tailor_mod
 from .auth import current_user
 from .config import ROOT
 
@@ -158,7 +159,7 @@ def me(u=Depends(current_user)):
     s = profiles.public_settings(u)
     return {"email": u["email"], "has_profile": bool(p), "name": (p or {}).get("name"),
             "profile_warnings": profiles.validate(p) if p else [],
-            "server": {"claude": bool(config.ANTHROPIC_API_KEY), "aggregator": bool(config.RAPIDAPI_KEY or config.ADZUNA_APP_ID),
+            "server": {"claude": tailor_mod.llm.available() and not tailor_mod.AI_ERROR["msg"], "ai_provider": (tailor_mod.llm.providers() or [""])[0], "ai_error": tailor_mod.AI_ERROR["msg"], "aggregator": bool(config.RAPIDAPI_KEY or config.ADZUNA_APP_ID),
                        "hosted": config.HOSTED, "target": config.TARGET_SCORE},
             "gmail": s["gmail_connected"], "campaign": u["campaign"], "mail_status": u["mail_status"] or "",
             "sent_today": mailer.sent_today(u), "cap_today": mailer.today_cap(u)}

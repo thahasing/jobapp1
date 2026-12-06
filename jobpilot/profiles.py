@@ -11,11 +11,26 @@ from .config import DATA, MAX_SEARCH_QUERIES_PER_USER, load_default_boards
 
 TEMPLATE = (DATA / "profile_template.yaml").read_text()
 
+# PDFs and Word files often carry invisible control characters (DEL, form feeds, soft hyphens...)
+# that YAML refuses to parse. Strip them everywhere text enters or leaves a profile.
+_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u200b-\u200f\u2028\u2029\ufeff\ufffe\uffff]")
+
+
+def clean(s: str) -> str:
+    s = (s or "").replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
+    s = s.replace("\uf0b7", "•").replace("\u2022", "•")   # common PDF bullet glyphs
+    return _BAD.sub("", s)
+
 
 # ---------- profile ----------
 
 def get_profile(user: dict) -> dict | None:
-    return yaml.safe_load(user["profile_yaml"]) if user.get("profile_yaml") else None
+    if not user.get("profile_yaml"):
+        return None
+    try:
+        return yaml.safe_load(clean(user["profile_yaml"]))
+    except yaml.YAMLError:
+        return None   # unreadable profile: treat as missing so the app keeps working; user re-imports
 
 
 def require_profile(user: dict) -> dict:
@@ -90,6 +105,7 @@ def validate(p: dict) -> list[str]:
 
 
 def save_profile(user_id: int, text: str) -> dict:
+    text = clean(text)
     try:
         p = yaml.safe_load(text)
     except yaml.YAMLError as e:
@@ -107,13 +123,17 @@ def extract_text(filename: str, raw: bytes) -> str:
     name = filename.lower()
     if name.endswith(".pdf"):
         from pypdf import PdfReader
-        return "\n".join((pg.extract_text() or "") for pg in PdfReader(io.BytesIO(raw)).pages)
+        return clean("\n".join((pg.extract_text() or "") for pg in PdfReader(io.BytesIO(raw)).pages))
     if name.endswith(".docx"):
         from docx import Document
         d = Document(io.BytesIO(raw))
-        return "\n".join(par.text for par in d.paragraphs)
+        parts = [par.text for par in d.paragraphs]
+        for t in d.tables:   # many resume templates put content in tables
+            for row in t.rows:
+                parts.append(" | ".join(c.text for c in row.cells))
+        return clean("\n".join(parts))
     if name.endswith((".txt", ".md")):
-        return raw.decode("utf-8", errors="ignore")
+        return clean(raw.decode("utf-8", errors="ignore"))
     raise HTTPException(400, "Upload a PDF, DOCX or TXT resume")
 
 
@@ -158,20 +178,19 @@ def import_resume(user_id: int, filename: str, raw: bytes) -> dict:
         raise HTTPException(400, "Couldn't read text from that file (scanned image?). Try a DOCX or a text-based PDF.")
     out = None
     if tailor._claude():
-        c = tailor._claude()
-        from .config import CLAUDE_MODEL
-        msg = c.messages.create(model=CLAUDE_MODEL, max_tokens=6000, messages=[
-            {"role": "user", "content": IMPORT_PROMPT.format(template=TEMPLATE, text=text[:20000])}])
-        out = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
-        out = re.sub(r"^```(?:yaml)?\s*|\s*```$", "", out)
         try:
+            out = clean(tailor.llm.text(IMPORT_PROMPT.format(template=TEMPLATE, text=text[:20000]), 6000)).strip()
+            out = re.sub(r"^```(?:yaml)?\s*|\s*```$", "", out)
             normalize(yaml.safe_load(out))
-        except Exception:
+            tailor.AI_ERROR["msg"] = ""
+        except Exception as e:
+            tailor.note_ai_error(e)
             out = None
     if not out:
-        out = _heuristic(text)
+        out = clean(_heuristic(text))
         db.execute("UPDATE users SET profile_yaml=? WHERE id=?", (out, user_id))
-        return {"yaml": out, "ai": False, "warnings": ["Imported basics only. Fill in experience and skills from your resume text at the bottom."]}
+        why = tailor.AI_ERROR["msg"] + " " if tailor.AI_ERROR["msg"] else ""
+        return {"yaml": out, "ai": False, "warnings": [why + "Imported basics only. Fill in experience and skills from your resume text at the bottom."]}
     res = save_profile(user_id, out)
     return {"yaml": res["yaml"], "ai": True, "warnings": res["warnings"]}
 

@@ -1,0 +1,6 @@
+.venv
+.env
+data/jobpilot.db*
+data/.secret_key
+data/browser-profile*
+output
